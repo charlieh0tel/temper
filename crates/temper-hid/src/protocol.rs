@@ -148,12 +148,13 @@ struct Layout {
 }
 
 impl Layout {
-    /// Reports in the temperature reply.
-    fn temperature_reports(self) -> usize {
+    /// Reports in the temperature reply.  With an outer probe, the
+    /// stick may send only the inner probe's (see [`OuterReading::Missing`]).
+    fn temperature_reports(self) -> RangeInclusive<usize> {
         if self.outer_probe().is_some() {
-            TWO_REPORTS
+            ONE_REPORT..=TWO_REPORTS
         } else {
-            ONE_REPORT
+            ONE_REPORT..=ONE_REPORT
         }
     }
 
@@ -401,34 +402,79 @@ impl ProbeReading {
     }
 }
 
+/// The outer probe's part of a [`Reading`].  The stick sees an outer
+/// probe only at power-up, so every state but `Measured` lasts until
+/// the stick is replugged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum OuterReading {
+    /// None was fitted when the stick was identified, or the model has
+    /// no outer probe ([`Stick::has_outer_probe`] is false).
+    NotFitted,
+    /// The outer probe's reading.
+    Measured(ProbeReading),
+    /// Fitted when the stick was identified, but its report reads
+    /// `4e 20`: the stick no longer sees it, as after it is pulled out.
+    Lost,
+    /// Fitted when the stick was identified, but the reply held only
+    /// the inner probe's report.  Seen for a whole power-up on one
+    /// stick; the cause is unknown.
+    Missing,
+}
+
+impl OuterReading {
+    /// The reading, if measured.
+    #[must_use]
+    pub const fn measured(self) -> Option<ProbeReading> {
+        match self {
+            Self::Measured(reading) => Some(reading),
+            Self::NotFitted | Self::Lost | Self::Missing => None,
+        }
+    }
+}
+
+/// When measured, the temperature and then any humidity, separated by a
+/// space; otherwise a word: `not_fitted`, `lost` or `missing`.
+impl fmt::Display for OuterReading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFitted => f.write_str("not_fitted"),
+            Self::Measured(reading) => {
+                write!(f, "{}", reading.temperature)?;
+                reading
+                    .humidity
+                    .map_or(Ok(()), |humidity| write!(f, " {humidity}"))
+            }
+            Self::Lost => f.write_str("lost"),
+            Self::Missing => f.write_str("missing"),
+        }
+    }
+}
+
 /// One reading of everything the stick measures, by probe.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Reading {
     /// The probe inside the stick.
     pub inner: ProbeReading,
-    /// The outer probe on a TEMPer2, when it has a reading: `None` if
-    /// none was fitted when the stick was identified, or if it was
-    /// pulled out since ([`Stick::has_outer_probe`] tells which).  The
-    /// stick sees a probe only at power-up, so a pulled one reads again
-    /// only after the stick is replugged.
-    pub outer: Option<ProbeReading>,
+    /// The outer probe on a TEMPer2.
+    pub outer: OuterReading,
 }
 
 impl Reading {
-    /// A reading of the inner probe alone.
+    /// A reading of the inner probe, with no outer probe fitted.
     #[must_use]
     pub const fn new(inner: ProbeReading) -> Self {
-        Self { inner, outer: None }
+        Self {
+            inner,
+            outer: OuterReading::NotFitted,
+        }
     }
 
-    /// This reading with the outer probe's.
+    /// This reading with the outer probe's part.
     #[must_use]
-    pub const fn with_outer(self, outer: ProbeReading) -> Self {
-        Self {
-            outer: Some(outer),
-            ..self
-        }
+    pub const fn with_outer(self, outer: OuterReading) -> Self {
+        Self { outer, ..self }
     }
 }
 
@@ -587,7 +633,8 @@ impl<T: Transport> Stick<T> {
 
     /// Whether an outer probe was fitted when the stick was identified,
     /// identifying it the first time.  Only a TEMPer2 has one, and it
-    /// sees one only at power-up.
+    /// sees one only at power-up.  False exactly when every reading's
+    /// outer part is [`OuterReading::NotFitted`].
     ///
     /// # Errors
     ///
@@ -628,10 +675,11 @@ impl<T: Transport> Stick<T> {
     /// As [`Stick::model`] and the query (see [`Error`]),
     /// [`Error::OutOfRange`] or [`Error::HumidityOutOfRange`] for a
     /// reading the sensor cannot produce, and on a TEMPer2
-    /// [`Error::WrongProbe`].
+    /// [`Error::WrongProbe`].  A missing or lost outer probe is not an
+    /// error; see [`OuterReading`].
     pub fn reading(&mut self) -> Result<Reading, Error> {
         let layout = self.layout()?;
-        let reply = self.query(Command::Temperature, layout.temperature_reports())?;
+        let reply = self.query_between(Command::Temperature, layout.temperature_reports())?;
         let model = layout.model;
         if let Some(probes) = layout.probes {
             check_probe(&reply[0], probes.inner)?;
@@ -644,17 +692,12 @@ impl<T: Transport> Stick<T> {
                 None
             },
         ));
-        let Some(outer) = layout.outer_probe() else {
-            return Ok(reading);
+        let outer = match (layout.outer_probe(), reply.get(1)) {
+            (None, _) => OuterReading::NotFitted,
+            (Some(_), None) => OuterReading::Missing,
+            (Some(probe), Some(report)) => decode_outer(report, probe, model)?,
         };
-        let report = &reply[1];
-        check_tag(Command::Temperature, report)?;
-        check_probe(report, outer)?;
-        // Pulled out since the stick was identified.
-        if centi(report) == NO_PROBE_READING {
-            return Ok(reading);
-        }
-        Ok(reading.with_outer(ProbeReading::new(decode_temperature(report, model)?, None)))
+        Ok(reading.with_outer(outer))
     }
 
     /// Queries which probes are fitted.
@@ -750,6 +793,19 @@ fn check_probe(report: &Report, probe: Probe) -> Result<(), Error> {
             actual: report[1],
         })
     }
+}
+
+/// The outer probe's temperature `report`, from `probe`.
+fn decode_outer(report: &Report, probe: Probe, model: Model) -> Result<OuterReading, Error> {
+    check_tag(Command::Temperature, report)?;
+    check_probe(report, probe)?;
+    if centi(report) == NO_PROBE_READING {
+        return Ok(OuterReading::Lost);
+    }
+    Ok(OuterReading::Measured(ProbeReading::new(
+        decode_temperature(report, model)?,
+        None,
+    )))
 }
 
 /// A temperature report's bytes 2-3, big-endian, signed, in hundredths
@@ -1185,8 +1241,9 @@ mod tests {
         ));
         assert_eq!(
             stick.reading().unwrap(),
-            Reading::new(ProbeReading::new(Celsius(27.25), None))
-                .with_outer(ProbeReading::new(Celsius(22.87), None))
+            Reading::new(ProbeReading::new(Celsius(27.25), None)).with_outer(
+                OuterReading::Measured(ProbeReading::new(Celsius(22.87), None))
+            )
         );
         assert_eq!(stick.model().unwrap(), Model::Temper2);
         assert!(stick.has_outer_probe().unwrap());
@@ -1233,7 +1290,7 @@ mod tests {
         ));
         assert_eq!(
             stick.reading().unwrap(),
-            Reading::new(ProbeReading::new(Celsius(27.56), None))
+            Reading::new(ProbeReading::new(Celsius(27.56), None)).with_outer(OuterReading::Lost)
         );
         assert!(stick.has_outer_probe().unwrap());
     }
@@ -1248,14 +1305,61 @@ mod tests {
                 TEMPER2_NO_OUTER_TEMPERATURE,
             ],
         ));
+        assert_eq!(
+            stick.reading().unwrap(),
+            Reading::new(ProbeReading::new(Celsius(27.06), None)).with_outer(OuterReading::Missing)
+        );
+        assert!(stick.has_outer_probe().unwrap());
+    }
+
+    #[test]
+    fn temper2_missing_reply() {
+        let mut stick = Stick::new(Fake::new(
+            &[],
+            &[TEMPER2_FIRMWARE, TEMPER2_SENSOR_TYPE, &[]],
+        ));
         assert!(matches!(
             stick.reading(),
             Err(Error::ShortReply {
-                expected: 2,
-                actual: 1,
+                expected: 1,
+                actual: 0,
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn temper2_lone_outer_report() {
+        let mut stick = Stick::new(Fake::new(
+            &[],
+            &[
+                TEMPER2_FIRMWARE,
+                TEMPER2_SENSOR_TYPE,
+                &TEMPER2_TEMPERATURE[REPORT_LEN..],
+            ],
+        ));
+        assert!(matches!(
+            stick.reading(),
+            Err(Error::WrongProbe {
+                expected: 0x80,
+                actual: 0x01
+            })
+        ));
+    }
+
+    #[test]
+    fn outer_reading_display() {
+        let measured = |humidity: Option<f64>| {
+            OuterReading::Measured(ProbeReading::new(
+                Celsius(22.87),
+                humidity.map(RelativeHumidityPercent),
+            ))
+        };
+        assert_eq!(measured(None).to_string(), "22.87");
+        assert_eq!(measured(Some(40.5)).to_string(), "22.87 40.50");
+        assert_eq!(OuterReading::NotFitted.to_string(), "not_fitted");
+        assert_eq!(OuterReading::Lost.to_string(), "lost");
+        assert_eq!(OuterReading::Missing.to_string(), "missing");
     }
 
     #[test]

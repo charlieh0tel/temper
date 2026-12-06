@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use temper_hid::protocol::Celsius;
 use temper_hid::protocol::Error;
+use temper_hid::protocol::OuterReading;
 use temper_hid::protocol::REPORT_LEN;
 use temper_hid::protocol::Report;
 use temper_hid::protocol::Stick;
@@ -62,7 +63,7 @@ fn reads_temperature_through_own_transport() {
     let reading = stick.reading().unwrap();
     assert_eq!(reading.inner.temperature, Celsius::new(-12.34));
     assert_eq!(reading.inner.humidity, None);
-    assert_eq!(reading.outer, None);
+    assert_eq!(reading.outer, OuterReading::NotFitted);
     assert_eq!(stick.into_inner().sent.len(), 2);
 }
 

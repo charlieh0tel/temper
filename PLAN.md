@@ -775,8 +775,9 @@ again, it is not seen until the stick is replugged.  Decisions:
   inner reading once the daemon was gone, so before 2.0.0 shipped the
   error was dropped: a pulled probe gives a reading with `outer:
   None`.
-- The library returns both probes' readings, per probe (2026-10-08,
-  chosen over flat fields and over a three-state outer enum):
+- (Outer half reversed in 3.0.0, below.)  The library returns both
+  probes' readings, per probe (2026-10-08, chosen over flat fields
+  and over a three-state outer enum):
   `Reading { inner: ProbeReading, outer: Option<ProbeReading> }`,
   each `ProbeReading` a temperature and an optional humidity, both
   `#[non_exhaustive]`.  Per probe, so models with an outer humidity
@@ -802,6 +803,40 @@ again, it is not seen until the stick is replugged.  Decisions:
 Done: refactor (cc40cca), TEMPer2 support and docs, dropping
 `temper-iio`.  Remaining: release, and removing `temper-iio` from the
 apt repository.
+
+## temper 3.0.0: missing outer report
+
+On 2026-12-04 smartclock-sensord (temper-hid 2.0.0) saw a TEMPer2
+(`TEMPer2_V4.1`), plugged in with its outer probe seated, answer
+every temperature query for 29 hours with one report, not two: each
+read failed `ShortReply` and the good inner reading was dropped.  A
+fresh identify (USB unbind and bind, daemon restarts) still chose two
+reports, so the sensor type kept saying the outer probe was fitted
+(inferred; no bytes were captured).  Replugging into the same port
+cleared it.  One occurrence, cause unknown.  Decisions:
+
+- The owner: such a stick still gives its inner reading.
+- `Reading::outer` is an enum, `OuterReading { NotFitted,
+  Measured(ProbeReading), Lost, Missing }` (`#[non_exhaustive]`),
+  replacing `Option<ProbeReading>` plus `Stick::has_outer_probe`.
+  With a third no-reading state the stick cannot tell apart, the
+  Option no longer described a reading, and a field beside it would
+  allow contradictory states.  Breaking, hence 3.0.0 (an adversarial
+  review preferred this over an extra field, and over an error
+  carrying the inner reading, which `?` would drop).
+- Variants name what the stick did, not a guessed cause: `Lost` is
+  the `4e 20` outer report (as after a probe is pulled), `Missing`
+  the absent one.
+- `Stick::has_outer_probe` stays: it answers from identify alone,
+  before any reading.
+- `OuterReading` implements `Display` (the values, or `not_fitted`,
+  `lost`, `missing`); `temper log` writes `"outer":"lost"` or
+  `"missing"`, and `temper info` prints it.
+- A missing outer report costs one more reply timeout (500 ms) per
+  read.  Accepted rather than remembering to expect one report,
+  which is hidden state and could not notice the stick recovering.
+- Raw replies are not exposed by the library: a CLI `--trace` over a
+  tee `Transport` (separate change, also for 3.0.0) captures them.
 
 ## Phases
 

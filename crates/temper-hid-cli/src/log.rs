@@ -8,6 +8,7 @@ use clap::ValueEnum;
 use jiff::Timestamp;
 use serde_json::Value;
 use serde_json::json;
+use temper_hid::protocol::OuterReading;
 use temper_hid::protocol::Reading;
 use temper_hid::protocol::Stick;
 use temper_hid::protocol::Transport;
@@ -56,7 +57,8 @@ pub(crate) fn run<T: Transport>(
 }
 
 /// One output line for a reading taken at `time`.  Humidity and outer
-/// probe fields appear only when the reading has them.
+/// probe fields appear only when the reading has them; `outer` names
+/// the state of a fitted outer probe with no reading.
 fn line(
     time: Timestamp,
     time_format: TimeFormat,
@@ -75,11 +77,15 @@ fn line(
             if let Some(humidity) = reading.inner.humidity {
                 line["humidity_percent"] = json!(humidity.get());
             }
-            if let Some(outer) = reading.outer {
-                line["outer_temperature_c"] = json!(outer.temperature.get());
-                if let Some(humidity) = outer.humidity {
-                    line["outer_humidity_percent"] = json!(humidity.get());
+            match reading.outer {
+                OuterReading::Measured(outer) => {
+                    line["outer_temperature_c"] = json!(outer.temperature.get());
+                    if let Some(humidity) = outer.humidity {
+                        line["outer_humidity_percent"] = json!(humidity.get());
+                    }
                 }
+                OuterReading::NotFitted => {}
+                outer => line["outer"] = json!(outer.to_string()),
             }
             line
         }
@@ -138,10 +144,24 @@ mod tests {
 
     #[test]
     fn reading_with_outer_temperature() {
-        let reading = Ok(inner(27.25).with_outer(ProbeReading::new(Celsius::new(22.87), None)));
+        let reading = Ok(
+            inner(27.25).with_outer(OuterReading::Measured(ProbeReading::new(
+                Celsius::new(22.87),
+                None,
+            ))),
+        );
         assert_eq!(
             line(time(), TimeFormat::Rfc3339, reading).to_string(),
             r#"{"time":"2026-10-06T18:40:12.345Z","temperature_c":27.25,"outer_temperature_c":22.87}"#
+        );
+    }
+
+    #[test]
+    fn reading_with_outer_missing() {
+        let reading = Ok(inner(27.06).with_outer(OuterReading::Missing));
+        assert_eq!(
+            line(time(), TimeFormat::Rfc3339, reading).to_string(),
+            r#"{"time":"2026-10-06T18:40:12.345Z","temperature_c":27.06,"outer":"missing"}"#
         );
     }
 

@@ -184,8 +184,16 @@ does not always see it: on the bench, it missed a fully seated probe
 on three of four replugs, for no known reason.  So `temper-hid` reads the
 number of reports learned when it identified the stick, and takes an
 outer `4e 20` as no outer reading: the reading still has the inner
-probe's, and `outer` is `None`, as when no probe was fitted
-(`Stick::has_outer_probe` tells the two apart).
+probe's, and `outer` is `OuterReading::Lost`.
+
+Once, a stick identified with the outer probe fitted answered every
+temperature query with the inner probe's report alone, for a whole
+power-up (seen by smartclock-sensord on 2026-12-04; no bytes
+captured; a replug cleared it).  So `temper-hid` takes a reply of one
+report as the inner probe's reading with `outer` set to
+`OuterReading::Missing`; it waits one reply timeout for the second.
+Byte 1 is still checked, so a lone outer report is `Error::WrongProbe`,
+not taken for the inner one.
 
 ## Writes
 

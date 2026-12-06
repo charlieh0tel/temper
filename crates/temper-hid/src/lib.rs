@@ -17,7 +17,7 @@
 //! if let Some(humidity) = reading.inner.humidity {
 //!     println!("{humidity} %RH");
 //! }
-//! if let Some(outer) = reading.outer {
+//! if let Some(outer) = reading.outer.measured() {
 //!     println!("{} C outer probe", outer.temperature);
 //! }
 //! # Ok(())
