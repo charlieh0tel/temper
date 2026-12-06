@@ -12,6 +12,8 @@ temper log     # JSON Lines: --interval, --count, --time rfc3339|unix
 ```
 
 `--device` picks a stick; without it the only attached one is used.
+`--trace` writes every report to and from the stick to stderr, in hex,
+with the seconds since start (`trace 0.412 recv 80 80 0a c4 ...`).
 On Linux, reading a stick needs access to its hidraw node.  The
 `temper` deb's udev rule gives it to group `temper` and to the user
 logged in at the seat; others join the group (`usermod -aG temper`).
