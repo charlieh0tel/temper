@@ -1,3 +1,20 @@
+temper (3.0.0-1) unstable; urgency=low
+
+  * A TEMPer2 that saw its outer probe at power-up but then sends only
+    the inner probe's temperature report (seen once, for a whole
+    power-up; a replug cleared it) now gives the inner reading instead
+    of failing every read.  temper info prints "outer: missing
+    (replug the stick)", and temper log writes "outer":"missing".  A
+    probe pulled out at runtime is "lost" in both.
+  * Library API, breaking: Reading::outer is an OuterReading,
+    { NotFitted, Measured(ProbeReading), Lost, Missing }, with
+    measured() and Display, replacing Option<ProbeReading>;
+    Reading::with_outer takes an OuterReading.
+  * temper --trace writes every report to and from the stick to
+    stderr, in hex, with the seconds since start.
+
+ -- Christopher Hoover <ch@murgatroid.com>  Sun, 06 Dec 2026 12:55:28 -0800
+
 temper (2.0.0-1) unstable; urgency=low
 
   * TEMPer2 support (firmware TEMPer2_V3.6 and later; TEMPer2_M12 is
