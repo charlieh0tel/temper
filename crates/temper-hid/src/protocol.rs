@@ -690,9 +690,20 @@ impl<T: Transport> Stick<T> {
         ))
     }
 
-    /// Waits for the stick, drains stale input, sends `command`, and
-    /// collects its reply of `reply_reports` reports.
+    /// Queries `command`, whose reply is `reply_reports` reports.
     fn query(&mut self, command: Command, reply_reports: usize) -> Result<Vec<Report>, Error> {
+        self.query_between(command, reply_reports..=reply_reports)
+    }
+
+    /// Waits for the stick, drains stale input, sends `command`, and
+    /// collects its reply: up to the end of `reply_reports` reports,
+    /// stopping at the first that does not arrive in time, and at least
+    /// the start.
+    fn query_between(
+        &mut self,
+        command: Command,
+        reply_reports: RangeInclusive<usize>,
+    ) -> Result<Vec<Report>, Error> {
         self.transport.wait_ready();
         let stale = iter::from_fn(|| self.transport.receive(Duration::ZERO).transpose())
             .take(MAX_STALE_REPORTS + 1)
@@ -702,12 +713,12 @@ impl<T: Transport> Stick<T> {
         }
         self.transport.send(&command.bytes())?;
         let reply = iter::from_fn(|| self.transport.receive(REPLY_TIMEOUT).transpose())
-            .take(reply_reports)
+            .take(*reply_reports.end())
             .collect::<io::Result<Vec<_>>>()?;
-        if reply.len() < reply_reports {
+        if reply.len() < *reply_reports.start() {
             return Err(Error::ShortReply {
                 command,
-                expected: reply_reports,
+                expected: *reply_reports.start(),
                 actual: reply.len(),
             });
         }
