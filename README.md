@@ -26,6 +26,7 @@ Programs that need readings use `temper-hid`.
 temper read    # degrees C; then %RH on a TEMPerHUM, outer probe on a TEMPer2
 temper info    # firmware, model, calibration
 temper log     # JSON Lines
+temper --trace read   # also every report to and from the stick, on stderr
 ```
 
 The udev rule in the `temper` package grants the stick to the user at

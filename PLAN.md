@@ -835,8 +835,12 @@ cleared it.  One occurrence, cause unknown.  Decisions:
 - A missing outer report costs one more reply timeout (500 ms) per
   read.  Accepted rather than remembering to expect one report,
   which is hidden state and could not notice the stick recovering.
-- Raw replies are not exposed by the library: a CLI `--trace` over a
-  tee `Transport` (separate change, also for 3.0.0) captures them.
+- Raw replies are not exposed by the library: `temper --trace`, a
+  tee `Transport` in the CLI, writes every report sent and received,
+  and each receive that times out, to stderr, with the seconds since
+  start, so a misbehaving stick can be captured and the gap between
+  a reply's reports measured.  A program holding the stick (such as
+  sensord) must let go of it first.
 
 ## Phases
 

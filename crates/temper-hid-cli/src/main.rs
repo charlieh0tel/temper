@@ -4,7 +4,9 @@
 compile_error!("temper runs on Linux and Windows");
 
 mod log;
+mod trace;
 
+use std::io;
 use std::iter;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,6 +20,7 @@ use temper_hid::protocol::Stick;
 use temper_hid::schedule::MIN_INTERVAL;
 
 use crate::log::TimeFormat;
+use crate::trace::Trace;
 
 /// The build's version, stamped by `build.rs`.
 const VERSION: &str = env!("TEMPER_VERSION");
@@ -29,6 +32,10 @@ struct Cli {
     /// hidraw node of the stick's data interface; found if omitted.
     #[arg(long, global = true)]
     device: Option<PathBuf>,
+
+    /// Write every report to and from the stick to stderr, in hex.
+    #[arg(long, global = true)]
+    trace: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -60,7 +67,7 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.device, cli.command) {
+    match run(cli.device, cli.trace, cli.command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Error: {error:#}");
@@ -69,12 +76,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(device: Option<PathBuf>, command: Command) -> anyhow::Result<()> {
+fn run(device: Option<PathBuf>, trace: bool, command: Command) -> anyhow::Result<()> {
     // The library's errors already name the node.
-    let mut stick = match &device {
+    let stick = match &device {
         Some(device) => Stick::open(device)?,
         None => Stick::find()?,
     };
+    let sink = trace.then(io::stderr);
+    let mut stick = Stick::new(Trace::new(stick.into_inner(), sink));
     match command {
         Command::Read => {
             let reading = stick.reading()?;
@@ -88,7 +97,7 @@ fn run(device: Option<PathBuf>, command: Command) -> anyhow::Result<()> {
             println!("{}", values.join(" "));
         }
         Command::Info => {
-            println!("device: {}", stick.transport().path().display());
+            println!("device: {}", stick.transport().inner().path().display());
             println!("firmware: {}", stick.firmware()?);
             println!("model: {}", stick.model()?);
             let sensor_type = stick.sensor_type()?;
