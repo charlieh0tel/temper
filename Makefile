@@ -2,7 +2,7 @@
 
 CARGO ?= cargo
 
-.PHONY: all build ci fmt fmt-check clippy test test-hw windows-check doc clean deb release release-notes
+.PHONY: all build ci fmt fmt-check clippy test test-hw windows-check doc clean deb release tag release-notes
 
 all: build
 
@@ -64,9 +64,10 @@ deb:
 	  *)     $(CARGO) deb -p temper-hid-cli --no-build -q ;; \
 	esac
 
-# Cut a release: one version, in Cargo.toml and the changelog, tagged.
-# Refuses a dirty tree, since the tag would name a commit that does not
-# contain what was built.  See RELEASING.md.
+# Cut a release: one version, in Cargo.toml and the changelog, committed
+# on a branch for a pull request, since main takes changes only through
+# one.  Refuses a dirty tree, so the commit holds exactly what was
+# built.  `make tag` tags it once merged.  See RELEASING.md.
 VERSION ?= $(shell sed -n '0,/^version = "\(.*\)"/s//\1/p' Cargo.toml)
 
 release:
@@ -86,11 +87,25 @@ release:
 	    mv packaging/debian/changelog.new packaging/debian/changelog && \
 	    $${EDITOR:-vi} packaging/debian/changelog; }
 	$(CARGO) build --workspace
+	git switch -c "release-$(VERSION)"
 	git add Cargo.toml Cargo.lock packaging/debian/changelog
 	git commit -m "Release $(VERSION)"
+	@echo "Committed on release-$(VERSION).  Open a pull request, rebase-merge it,"
+	@echo "then on an up-to-date main: make tag VERSION=$(VERSION)"
+
+# Tag the merged release commit.  A rebase merge gives the commit a new
+# hash, so the tag is made only after the merge, on main's head, and
+# only if that head is the release commit.
+tag:
+	@test -z "$$(git status --porcelain)" || { echo "the tree is dirty" >&2; exit 2; }
+	git fetch origin
+	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || \
+	    { echo "HEAD is not origin/main; git switch main && git pull" >&2; exit 2; }
+	@test "$$(git log -1 --format=%s)" = "Release $(VERSION)" || \
+	    { echo "HEAD is not the Release $(VERSION) commit" >&2; exit 2; }
 	git tag -a "v$(VERSION)" -m "Release $(VERSION)"
 	@echo "Tagged v$(VERSION).  Push to build and publish:"
-	@echo "    git push origin main && git push origin v$(VERSION)"
+	@echo "    git push origin v$(VERSION)"
 
 # The GitHub release's notes, from the newest changelog entry.
 release-notes:
