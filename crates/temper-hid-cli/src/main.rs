@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::ensure;
 use clap::Parser;
 use clap::Subcommand;
+use temper_hid::protocol::OuterReading;
 use temper_hid::protocol::Stick;
 use temper_hid::schedule::MIN_INTERVAL;
 
@@ -78,7 +79,7 @@ fn run(device: Option<PathBuf>, command: Command) -> anyhow::Result<()> {
         Command::Read => {
             let reading = stick.reading()?;
             let values = iter::once(reading.inner)
-                .chain(reading.outer)
+                .chain(reading.outer.measured())
                 .flat_map(|probe| {
                     iter::once(probe.temperature.to_string())
                         .chain(probe.humidity.map(|humidity| humidity.to_string()))
@@ -112,16 +113,14 @@ fn run(device: Option<PathBuf>, command: Command) -> anyhow::Result<()> {
                 println!("humidity: {humidity} %RH");
             }
             match reading.outer {
-                Some(outer) => {
+                OuterReading::Measured(outer) => {
                     println!("outer_temperature: {} C", outer.temperature);
                     if let Some(humidity) = outer.humidity {
                         println!("outer_humidity: {humidity} %RH");
                     }
                 }
-                None if stick.has_outer_probe()? => {
-                    println!("outer_temperature: none (probe removed; replug the stick)");
-                }
-                None => {}
+                OuterReading::NotFitted => {}
+                outer => println!("outer: {outer} (replug the stick)"),
             }
         }
         Command::Log {
