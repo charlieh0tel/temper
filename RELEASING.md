@@ -12,15 +12,25 @@ Publishing; no token stored here), and triggers a rebuild of
 every release publishes them, as in usbrelay-rs and ut325f-rs.  The
 Debian changelog is headed by the source name `temper`.
 
+`main` takes changes only through a pull request whose CI checks
+pass (rebase or squash merge; no direct push), so the release commit
+goes through one and is tagged after it merges.
+
 1. On a clean, up-to-date `main`, check advisories (`cargo audit`);
-   commit any lockfile update on its own.
+   land any lockfile update on its own.
 2. `make release VERSION=x.y.z`: sets the workspace `Cargo.toml`
-   version, writes the changelog entry (opens `$EDITOR`), commits, and
-   tags `vx.y.z`.  It refuses a dirty tree, so do not edit
-   `Cargo.toml` by hand first.  `make release-notes` previews the
-   notes.
+   version, writes the changelog entry (opens `$EDITOR`), and commits
+   on a new branch `release-x.y.z`.  It refuses a dirty tree, so do
+   not edit `Cargo.toml` by hand first.  `make release-notes` previews
+   the notes.
 3. `make deb` builds the package locally to check it.
-4. `git push origin main && git push origin vx.y.z`.
+4. `git push origin release-x.y.z`, open a pull request, and
+   rebase-merge it once its checks pass.
+5. `git switch main && git pull`, then `make tag VERSION=x.y.z`: tags
+   `vx.y.z` on `main`'s head, refusing unless that head is the release
+   commit.  A rebase merge rehashes the commit, so do not tag before
+   the merge.
+6. `git push origin vx.y.z`.
 
 Never move or re-push a published tag, and remember crates.io versions
 are permanent: a version can be yanked but not replaced.  If a release
