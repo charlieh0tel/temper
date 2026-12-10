@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "temper-hid"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "hidapi",
  "rustix",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "temper-hid-cli"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "anyhow",
  "clap",
